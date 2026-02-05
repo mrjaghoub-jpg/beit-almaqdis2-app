@@ -1,0 +1,82 @@
+import streamlit as st
+import pandas as pd
+import datetime
+import easyocr
+import numpy as np
+from PIL import Image
+
+# إعداد الصفحة
+st.set_page_config(page_title="نظام بيت المقدس للمحاسبة", layout="wide")
+
+# تحميل قارئ النصوص (OCR)
+@st.cache_resource
+def load_ocr():
+    return easyocr.Reader(['ar', 'en'])
+
+reader = load_ocr()
+
+# تحميل البيانات
+def load_data():
+    try:
+        return pd.read_csv('invoices.csv')
+    except:
+        # إنشاء ملف جديد إذا لم يوجد
+        cols = ['رقم الفاتورة', 'التاريخ', 'اسم الزبون', 'رقم البيان الجمركي', 'رسوم جمركية وأمانات', 'مصاريف نقل وعتالة', 'أتعاب المكتب ', 'ضريبة المبيعات (16%)', 'المجموع الكلي', 'حالة الدفع']
+        return pd.DataFrame(columns=cols)
+
+df = load_data()
+
+st.title("🏗️ نظام بيت المقدس للتخليص الجمركي")
+st.sidebar.header("القائمة الرئيسية")
+app_mode = st.sidebar.selectbox("اختر الشاشة", ["لوحة التحكم", "إضافة فاتورة جديدة", "تصوير بيان جمركي (OCR)"])
+
+# --- الشاشة الأولى: لوحة التحكم ---
+if app_mode == "لوحة التحكم":
+    st.subheader("📊 ملخص العمليات المالية")
+    if not df.empty:
+        total_revenue = df['أتعاب المكتب '].sum()
+        total_customs = df['رسوم جمركية وأمانات'].sum()
+        st.columns(2)[0].metric("إجمالي أتعاب المكتب", f"{total_revenue:,.2f} JOD")
+        st.columns(2)[1].metric("إجمالي الرسوم الجمركية", f"{total_customs:,.2f} JOD")
+        st.markdown("---")
+        st.dataframe(df)
+    else:
+        st.info("لا توجد بيانات حالياً.")
+
+# --- الشاشة الثانية: إضافة فاتورة ---
+elif app_mode == "إضافة فاتورة جديدة":
+    st.subheader("📝 إدخال بيانات الفاتورة")
+    with st.form("invoice_form"):
+        col1, col2 = st.columns(2)
+        inv_no = col1.text_input("رقم الفاتورة")
+        inv_date = col2.date_input("التاريخ", datetime.date.today())
+        client = col1.text_input("اسم الزبون")
+        bayan_no = col2.text_input("رقم البيان الجمركي")
+        
+        customs = col1.number_input("رسوم جمركية وأمانات", min_value=0.0)
+        transport = col2.number_input("مصاريف نقل وعتالة", min_value=0.0)
+        office_fees = col1.number_input("أتعاب المكتب", min_value=0.0)
+        tax = office_fees * 0.16
+        
+        total = customs + transport + office_fees + tax
+        st.write(f"**المجموع الكلي التلقائي:** {total:,.2f} JOD")
+        
+        status = st.selectbox("حالة الدفع", ["مدفوع", "غير مدفوع"])
+        
+        if st.form_submit_button("حفظ الفاتورة ✅"):
+            new_row = [inv_no, inv_date, client, bayan_no, customs, transport, office_fees, tax, total, status]
+            df.loc[len(df)] = new_row
+            df.to_csv('invoices.csv', index=False)
+            st.success("تم الحفظ بنجاح!")
+
+# --- الشاشة الثالثة: التصوير الذكي ---
+elif app_mode == "تصوير بيان جمركي (OCR)":
+    st.subheader("📸 استخراج البيانات من الصور")
+    img_file = st.camera_input("صوّر البيان الجمركي")
+    if img_file:
+        image = Image.open(img_file)
+        with st.spinner('جاري قراءة البيانات...'):
+            result = reader.readtext(np.array(image), detail=0)
+            st.write("النص المكتشف:", " | ".join(result))
+            # هنا يمكن إضافة منطق البحث عن أرقام محددة
+            st.info("نصيحة: يمكنك نسخ رقم البيان من النص المكتشف ولصقه في صفحة الإضافة.")
